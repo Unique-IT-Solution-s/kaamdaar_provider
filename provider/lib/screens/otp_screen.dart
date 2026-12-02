@@ -1,15 +1,22 @@
 
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import '../routes/app_routes.dart';
+import '../services/auth_api_service.dart';
 
 class OtpScreen extends StatefulWidget {
   final String mobileNumber;
+  final String phone;
+  final String sessionInfo;
 
   const OtpScreen({
     super.key,
     required this.mobileNumber,
+    required this.phone,
+    required this.sessionInfo,
   });
 
   @override
@@ -19,16 +26,26 @@ class OtpScreen extends StatefulWidget {
 class _OtpScreenState extends State<OtpScreen> {
   static const Color primaryGreen = Color(0xFF16A376);
 
-  final TextEditingController otpController = TextEditingController();
+  final TextEditingController otpController =
+      TextEditingController();
+
   final FocusNode otpFocusNode = FocusNode();
 
   Timer? countdownTimer;
 
   int remainingSeconds = 144;
 
+  bool isVerifying = false;
+  bool isResending = false;
+
+  late String currentSessionInfo;
+
   @override
   void initState() {
     super.initState();
+
+    currentSessionInfo = widget.sessionInfo;
+
     startTimer();
   }
 
@@ -53,50 +70,147 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   String get formattedTime {
-    final minutes = (remainingSeconds ~/ 60)
-        .toString()
-        .padLeft(2, '0');
+    final minutes =
+        (remainingSeconds ~/ 60).toString().padLeft(2, '0');
 
-    final seconds = (remainingSeconds % 60)
-        .toString()
-        .padLeft(2, '0');
+    final seconds =
+        (remainingSeconds % 60).toString().padLeft(2, '0');
 
     return '$minutes:$seconds';
   }
 
-  void resendOtp() {
-    if (remainingSeconds > 0) return;
+  void showMessage(String message) {
+    if (!mounted) return;
 
-    otpController.clear();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  // RESEND OTP API
+  Future<void> resendOtp() async {
+    if (remainingSeconds > 0 || isResending) return;
 
     setState(() {
-      remainingSeconds = 144;
+      isResending = true;
     });
 
-    startTimer();
+    try {
+      final result = await AuthApiService.requestOtp(
+        phone: widget.phone,
+      );
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('OTP resend functionality will be connected later.'),
-      ),
-    );
-  }
-void verifyOtp() {
-  if (otpController.text.length != 6) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Please enter complete 6-digit OTP'),
-      ),
-    );
-    return;
+      if (result['status'] != true) {
+        throw Exception(
+          result['message'] ?? 'Unable to resend OTP.',
+        );
+      }
+
+      final newSessionInfo =
+          result['sessionInfo']?.toString();
+
+      if (newSessionInfo == null ||
+          newSessionInfo.isEmpty ||
+          newSessionInfo == 'null') {
+        throw Exception('New session information not received.');
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        currentSessionInfo = newSessionInfo;
+        remainingSeconds = 144;
+        otpController.clear();
+      });
+
+      startTimer();
+
+      showMessage('New OTP sent successfully.');
+    } catch (e) {
+      showMessage(
+        e.toString().replaceFirst('Exception: ', ''),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          isResending = false;
+        });
+      }
+    }
   }
 
-  Navigator.pushReplacementNamed(
-    context,
-    AppRoutes.home,
-  );
-}
-  
+  // VERIFY OTP API
+  Future<void> verifyOtp() async {
+    final code = otpController.text.trim();
+
+    if (code.length != 6) {
+      showMessage('Please enter complete 6-digit OTP');
+      return;
+    }
+
+    if (isVerifying) return;
+
+    setState(() {
+      isVerifying = true;
+    });
+
+    try {
+      final result = await AuthApiService.verifyOtp(
+        phone: widget.phone,
+        sessionInfo: currentSessionInfo,
+        code: code,
+      );
+
+      if (result['status'] != true) {
+        throw Exception(
+          result['message'] ?? 'OTP verification failed.',
+        );
+      }
+
+      final data = result['data'];
+
+      if (data is! Map) {
+        throw Exception('Invalid login response.');
+      }
+
+      final user = data['user'];
+
+      // Only Provider account is allowed.
+      if (user is! Map || user['role'] != 'PROVIDER') {
+        await AuthApiService.clearSession();
+
+        throw Exception(
+          'This account is not registered as a Provider.',
+        );
+      }
+
+      final token = await AuthApiService.getAccessToken();
+
+      if (token == null || token.isEmpty) {
+        throw Exception('Access token not received.');
+      }
+
+      if (!mounted) return;
+
+      countdownTimer?.cancel();
+
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        AppRoutes.home,
+        (route) => false,
+      );
+    } catch (e) {
+      showMessage(
+        e.toString().replaceFirst('Exception: ', ''),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          isVerifying = false;
+        });
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -128,7 +242,9 @@ void verifyOtp() {
                       size: 21,
                     ),
                   ),
+
                   const SizedBox(width: 8),
+
                   const Text(
                     'Verify OTP',
                     style: TextStyle(
@@ -152,8 +268,7 @@ void verifyOtp() {
                     const SizedBox(height: 28),
 
                     Text(
-                      'We have send a 6-digit code to\n'
-                      '+91 ${widget.mobileNumber}',
+                      'We have send a 6-digit code to\n${widget.phone}',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontSize: 22,
@@ -179,6 +294,7 @@ void verifyOtp() {
                                   MainAxisAlignment.center,
                               children: List.generate(6, (index) {
                                 final digits = otpController.text;
+
                                 final digit = index < digits.length
                                     ? digits[index]
                                     : '';
@@ -252,6 +368,7 @@ void verifyOtp() {
                               fontSize: 16,
                             ),
                           ),
+
                           Text(
                             formattedTime,
                             style: const TextStyle(
@@ -262,10 +379,13 @@ void verifyOtp() {
                           ),
                         ] else
                           TextButton(
-                            onPressed: resendOtp,
-                            child: const Text(
-                              'Resend OTP',
-                              style: TextStyle(
+                            onPressed:
+                                isResending ? null : resendOtp,
+                            child: Text(
+                              isResending
+                                  ? 'Sending...'
+                                  : 'Resend OTP',
+                              style: const TextStyle(
                                 color: primaryGreen,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -281,7 +401,8 @@ void verifyOtp() {
                       width: double.infinity,
                       height: 46,
                       child: ElevatedButton(
-                        onPressed: verifyOtp,
+                        onPressed:
+                            isVerifying ? null : verifyOtp,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: primaryGreen,
                           foregroundColor: Colors.white,
@@ -290,13 +411,22 @@ void verifyOtp() {
                             borderRadius: BorderRadius.circular(30),
                           ),
                         ),
-                        child: const Text(
-                          'Continue',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
+                        child: isVerifying
+                            ? const SizedBox(
+                                height: 21,
+                                width: 21,
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text(
+                                'Continue',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
                       ),
                     ),
 

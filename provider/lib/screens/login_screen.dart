@@ -1,6 +1,8 @@
 
 import 'package:flutter/material.dart';
+
 import '../routes/app_routes.dart';
+import '../services/auth_api_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -15,10 +17,80 @@ class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController mobileController =
       TextEditingController();
 
+  bool isLoading = false;
+
   @override
   void dispose() {
     mobileController.dispose();
     super.dispose();
+  }
+
+  void showMessage(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Future<void> continueWithMobile() async {
+    final mobile = mobileController.text.trim();
+
+    if (!RegExp(r'^[6-9]\d{9}$').hasMatch(mobile)) {
+      showMessage('Please enter a valid 10-digit mobile number');
+      return;
+    }
+
+    if (isLoading) return;
+
+    setState(() {
+      isLoading = true;
+    });
+
+    try {
+      final phone = '+91$mobile';
+
+      final result = await AuthApiService.requestOtp(
+        phone: phone,
+      );
+
+      if (result['status'] != true) {
+        throw Exception(
+          result['message'] ?? 'OTP request failed.',
+        );
+      }
+
+      // Actual API response: sessionInfo is at top level.
+      final sessionInfo = result['sessionInfo']?.toString();
+
+      if (sessionInfo == null ||
+          sessionInfo.isEmpty ||
+          sessionInfo == 'null') {
+        throw Exception('Session information not received.');
+      }
+
+      if (!mounted) return;
+
+      Navigator.pushNamed(
+        context,
+        AppRoutes.otp,
+        arguments: {
+          'mobileNumber': mobile,
+          'phone': phone,
+          'sessionInfo': sessionInfo,
+        },
+      );
+    } catch (e) {
+      showMessage(
+        e.toString().replaceFirst('Exception: ', ''),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          isLoading = false;
+        });
+      }
+    }
   }
 
   @override
@@ -103,9 +175,7 @@ class _LoginScreenState extends State<LoginScreen> {
               flex: 4,
               child: Container(
                 width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(
-                  20, 20, 20, 15,
-                ),
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 15),
                 decoration: const BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.only(
@@ -185,8 +255,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                                 counterText: '',
                                 border: InputBorder.none,
-                                contentPadding:
-                                    EdgeInsets.symmetric(
+                                contentPadding: EdgeInsets.symmetric(
                                   horizontal: 12,
                                 ),
                               ),
@@ -203,26 +272,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       width: double.infinity,
                       height: 44,
                       child: ElevatedButton(
-                        onPressed: () {
-                          if (mobileController.text.trim().length != 10) {
-                            ScaffoldMessenger.of(context)
-                                .showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Please enter a valid 10-digit mobile number',
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-
-                          // Navigate to OTP Screen
-                          Navigator.pushNamed(
-                            context,
-                            AppRoutes.otp,
-                            arguments: mobileController.text.trim(),
-                          );
-                        },
+                        onPressed:
+                            isLoading ? null : continueWithMobile,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: primaryGreen,
                           foregroundColor: Colors.white,
@@ -231,13 +282,22 @@ class _LoginScreenState extends State<LoginScreen> {
                             borderRadius: BorderRadius.circular(25),
                           ),
                         ),
-                        child: const Text(
-                          'Continue',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                        child: isLoading
+                            ? const SizedBox(
+                                height: 21,
+                                width: 21,
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text(
+                                'Continue',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                       ),
                     ),
                   ],

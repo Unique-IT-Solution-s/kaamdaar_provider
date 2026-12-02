@@ -39,12 +39,16 @@ class AppRoutes {
           builder: (_) => const LoginScreen(),
         );
 
+      // Login Authentication OTP
       case otp:
-        final mobileNumber = settings.arguments as String;
+        final args =
+            settings.arguments as Map<String, dynamic>;
 
         return MaterialPageRoute(
           builder: (_) => OtpScreen(
-            mobileNumber: mobileNumber,
+            mobileNumber: args['mobileNumber'] as String,
+            phone: args['phone'] as String,
+            sessionInfo: args['sessionInfo'] as String,
           ),
         );
 
@@ -57,18 +61,22 @@ class AppRoutes {
         return MaterialPageRoute(
           builder: (_) => const BookingsScreen(),
         );
-        case jobDetails:
-  return MaterialPageRoute(
-    builder: (_) => const JobDetailsScreen(),
-  );
-  case getOtp:
-  return MaterialPageRoute(
-    builder: (_) => const GetOtpScreen(),
-  );
-  case profile:
-  return MaterialPageRoute(
-    builder: (_) => const ProfileScreen(),
-  );
+
+      case jobDetails:
+        return MaterialPageRoute(
+          builder: (_) => const JobDetailsScreen(),
+        );
+
+      // Customer Job Start OTP - Separate Screen
+      case getOtp:
+        return MaterialPageRoute(
+          builder: (_) => const GetOtpScreen(),
+        );
+
+      case profile:
+        return MaterialPageRoute(
+          builder: (_) => const ProfileScreen(),
+        );
 
       default:
         return MaterialPageRoute(
